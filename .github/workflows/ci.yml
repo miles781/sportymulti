@@ -1,0 +1,17 @@
+# BLD-6: CI — typecheck, lint, unit tests, audit. (Integration tests with a
+# display and the Windows packaging job run via the windows-latest runner;
+# this Linux job covers everything that does not need a GUI.)
+name: CI
+on: [push, pull_request]
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm audit --omit=dev || true
