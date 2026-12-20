@@ -29,6 +29,10 @@ export const APP_VERSION = '4.0.0-alpha.1'; // BLD-9: first release 4.0.0
 export const isTestMode = (): boolean => !app.isPackaged && process.env.SM_TEST === '1';
 export const DRY_RUN = process.env.SM_DRY_RUN === '1'; // CO-15
 
+// QUIC/HTTP3 can stall loads on flaky networks (log noise: "quic_connection.cc ... Fails to find on path
+// connection IDs"). Diagnostic switch; see docs/LOADING-DIAGNOSIS.md.
+if (process.env.SM_NO_QUIC === '1') app.commandLine.appendSwitch('disable-quic');
+
 let log: Logger;
 let cfg: ConfigStore;
 let panes: PaneManager;
@@ -397,10 +401,12 @@ async function main_(): Promise<void> {
   installMenu();
 
   // PM-12: main-driven startup restore — NOT the renderer.
-  const wanted = cfg.get().paneCount > 0 ? cfg.get().paneCount : 5;
   try {
+  const wanted = cfg.get().paneCount > 0 ? cfg.get().paneCount : 5;
+  const restoreT0 = Date.now();
     await panes.setCount(wanted, { save: true });
-    log.log(`startup restore: opened ${panes.sportyCount()} panes`);
+    log.log(`startup restore: opened ${panes.sportyCount()} panes in ${Date.now() - restoreT0}ms`);
+} catch (e) {
   } catch (e) {
     log.log(`startup restore failed: ${String(e)}`);
     for (const v of [shellTop, shellBottom]) {

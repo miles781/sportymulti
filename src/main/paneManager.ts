@@ -15,7 +15,8 @@ import type { IpcRouter } from './ipcRouter';
 import type { LayoutService } from './layoutService';
 import { EV_CHANNELS, type Result, err, ok } from '../shared/ipc';
 import { normalizeURL, isLoadableURL } from '../shared/pure/urlpolicy';
-import { blockedURL } from '../shared/pure/blocklist';
+import { blocked, blockedURL, BLOCK_PATTERNS, parseAllowList, hostAllowed } from '../shared/pure/blocklist';
+import { classifyLoadFailure } from '../shared/pure/loadfail';
 import { safeUrl, trunc } from '../shared/pure/redact';
 import {
   isPaneClick, isPaneScroll, isPaneStake, isPaneLatency,
@@ -105,6 +106,7 @@ interface Deps {
 export class PaneManager {
   private panes = new Map<string, Pane>();
   private targetLabel = '';
+  private mirrorMisses = new Map<string, number>();
   private mockBase = '';
   private countQueue: Promise<void> = Promise.resolve(); // PM-15
   private paneSeq = 0;
@@ -181,6 +183,20 @@ export class PaneManager {
     await p.view.webContents.loadURL(this.resolveUrl(ROUTES.home));
   }
 
+  /** Diagnostic: drop transient network state but keep cookies / localStorage (logins). */
+  private async resetNetworkState(ses: Electron.Session): Promise<void> {
+    if (process.env.SM_FRESH_NET === '1') {
+      await ses.closeAllConnections();
+      await ses.clearHostResolverCache();
+      await ses.clearCache(); // HTTP cache only
+      this.d.log.log('SM_FRESH_NET: connections closed, DNS + HTTP cache cleared');
+    }
+    if (process.env.SM_CLEAR_SW === '1') {
+      await ses.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
+      this.d.log.log('SM_CLEAR_SW: service workers + cache storage cleared');
+    }
+  }
+
   // ---- creation / close (PM-1..PM-3, PM-8, PM-13, NV-6, SEC-5) ------------
 
   private resolveUrl(raw: string): string {
@@ -224,6 +240,7 @@ export class PaneManager {
 
   private async createPane(opts: { label: string; group: PaneGroup; url: string }): Promise<string> {
     const { label, group, url } = opts;
+    const createT0 = Date.now();
     const ses = this.sessionFor(group === 'betano' ? 'B' : label);
     // BL-3/BL-5: block list via webRequest with URL filters, not catch-all.
     this.attachBlockList(ses);
@@ -231,12 +248,14 @@ export class PaneManager {
     // AppleWebKit/Chrome tokens, which real sites treat as an unsupported or
     // bot browser; build a complete Android-Chrome / Windows-Chrome UA from
     // the actual Chromium version instead.
-    const chromeVer = process.versions.chrome;
-    ses.setUserAgent(
-      group === 'betano'
-        ? `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`
-        : `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Mobile Safari/537.36`,
-    );
+    // UA reduction: real Chrome >= 101 sends "Chrome/<major>.0.0.0", not the full version.
+    const chromeMajor = process.versions.chrome.split('.')[0] ?? '0';
+    const chromeVer = `${chromeMajor}.0.0.0`;
+    const desktopUA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
+    const mobileUA = `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Mobile Safari/537.36`;
+    // SM_UA=desktop is a diagnostic switch: SportyBet panes use the desktop UA too.
+    const useDesktopUA = group === 'betano' || process.env.SM_UA === 'desktop';
+    ses.setUserAgent(useDesktopUA ? desktopUA : mobileUA);
     const view = new WebContentsView({
       webPreferences: {
         sandbox: true, // SEC-1
@@ -248,6 +267,7 @@ export class PaneManager {
         devTools: process.env.SM_DEVTOOLS === '1', // EL-25
         session: ses,
         preload: this.d.preloadPath, // dist/preload/pane/pane.js (phases 3-4)
+        spellcheck: false, // pane never needs the spellchecker
       },
     });
     // PM-8: register before the view exists, roll back on failure.
@@ -265,10 +285,14 @@ export class PaneManager {
       this.wirePaneChannels(pane);
       this.wireEvents(pane);
       const target = this.resolveUrl(url);
+      await this.resetNetworkState(ses);
+
       const loadP = new Promise<void>((resolve) => {
-        view.webContents.once('did-finish-load', () => resolve());
+        // Production: usable at dom-ready. Test mode keeps did-finish-load (mock site is fast, scenarios expect it).
+        if (this.d.testMode) view.webContents.once('did-finish-load', () => resolve());
+        else view.webContents.once('dom-ready', () => resolve());
         view.webContents.once('did-fail-load', () => resolve());
-        setTimeout(resolve, 10000);
+        setTimeout(resolve, 4000); // never hold pane creation (and app startup) hostage to a slow site
       });
       view.webContents.loadURL(target).catch((e: unknown) => {
         // did-fail-load already records the state; avoid an unhandled rejection.
@@ -276,8 +300,17 @@ export class PaneManager {
       });
       await loadP;
       pane.url = view.webContents.getURL();
-      pane.state.load = 'ready';
+      // Never overwrite a failure recorded by did-fail-load; make a stalled load visible.
+      if (pane.state.load === 'creating') {
+        if (view.webContents.isLoading()) {
+          pane.state.load = 'loading';
+          this.d.log.log(`panel ${label}: still loading after creation wait -> ${trunc(safeUrl(pane.url), 90)}`);
+        } else {
+          pane.state.load = 'ready';
+        }
+      }
       this.d.log.log(`[webview2] panel: created ${label} -> ${safeUrl(pane.url)}`);
+      this.d.log.log(`[perf] ${label} createPane resolved in ${Date.now() - createT0}ms (state ${pane.state.load})`);
       this.d.layout.schedule();
       this.emitLayout();
       this.emitPaneState(pane);
@@ -345,12 +378,16 @@ export class PaneManager {
       const cur = this.sportyPanes().sort((a, b) => labelRank(a.label) - labelRank(b.label));
       let firstError: Error | null = null;
       if (cur.length < want) {
-        for (let i = cur.length; i < want; i++) {
-          try {
-            await this.openPane(undefined, undefined);
-          } catch (e) {
-            firstError = e instanceof Error ? e : new Error(String(e));
-            break; // stop at the first error (legacy semantics)
+        // Start all missing panes at once: label allocation and registration are
+        // synchronous (before the first await), so this is label-safe and N panes
+        // load in parallel.
+        const opens: Promise<string>[] = [];
+        for (let i = cur.length; i < want; i++) opens.push(this.openPane(undefined, undefined));
+        const settled = await Promise.allSettled(opens);
+        for (const r of settled) {
+          if (r.status === 'rejected') {
+            firstError = r.reason instanceof Error ? r.reason : new Error(String(r.reason));
+            break;
           }
         }
       } else {
@@ -386,9 +423,20 @@ export class PaneManager {
   async navigateAll(url: string): Promise<void> {
     const norm = normalizeURL(url);
     if (!norm) throw new Error(`invalid or unsafe URL "${url}" (only http/https)`);
-    for (const p of this.sportyPanes()) { // NV-2: never Betano
-      await this.navigateInternal(p, norm);
-    }
+    const withCap = async (p: Pane): Promise<void> => {
+      try {
+        await Promise.race([
+          this.navigateInternal(p, norm),
+          new Promise<void>((resolve) => setTimeout(resolve, 20000)), // don't wait forever on one pane
+        ]);
+      } catch (e) {
+        if (/ERR_ABORTED/.test(String(e))) return; // superseded navigation, not an error
+        throw e;
+      }
+    };
+    const results = await Promise.allSettled(this.sportyPanes().map(withCap)); // NV-2: never Betano
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
   }
 
   private async navigateInternal(p: Pane, url: string): Promise<void> {
@@ -405,7 +453,9 @@ export class PaneManager {
   loadUrlIn(wc: WebContents, url: string): void {
     for (const p of this.list()) {
       if (p.view.webContents === wc) {
-        void this.navigateInternal(p, url);
+        void this.navigateInternal(p, url).catch((e: unknown) => {
+          this.d.log.log(`panel ${p.label}: navigation rejected (${String(e).slice(0, 120)})`);
+        });
         return;
       }
     }
@@ -493,12 +543,58 @@ export class PaneManager {
       return;
     }
     // BL-5/P1: filter to listed hosts only; unlisted hosts never hit the handler.
-    const patterns: string[] = [];
-    for (const host of ['googletagmanager.com', 'google-analytics.com',
-      'googleadservices.com', 'googlesyndication.com', 'doubleclick.net',
-      'hotjar.com', 'clarity.ms', 'gstatic.com', 'sporty.net', 'sportradar.com',
-      'facebook.com', 'facebook.net', 'fonts.googleapis.com']) {
-      patterns.push(`*://*.${host}/*`);
+    const allow = parseAllowList(process.env.SM_BLOCK_ALLOW); // debug bisect aid
+      const allow = parseAllowList(process.env.SM_BLOCK_ALLOW); // debug bisect aid
+    const logBlocked = process.env.SM_BLOCKLOG === '1'; // debug: log each blocked hostname once
+    if (allow.length > 0) this.d.log.log(`block list allow-override: ${allow.join(',')}`);
+    const logBlocked = process.env.SM_BLOCKLOG === '1'; // debug: log each blocked hostname once
+    if (allow.length > 0) this.d.log.log(`block list allow-override: ${allow.join(',')}`);
+    const seenBlocked = new Set<string>();
+    ses.webRequest.onBeforeRequest({ urls: [...BLOCK_PATTERNS] }, (details, callback) => {
+      let host = '';
+      try { host = new URL(details.url).hostname; } catch { /* leave empty */ }
+      if (blockedURL(details.url) && !hostAllowed(host, allow)) {
+        if (logBlocked && host !== '' && !seenBlocked.has(host)) {
+          seenBlocked.add(host);
+          this.d.log.log(`blocklist: blocked host ${host} (${details.resourceType})`); // hostname only
+        }
+        callback({ cancel: true });
+      } else {
+        callback({});
+      }
+    });
+  }
+    ses.webRequest.onBeforeRequest({ urls: [...BLOCK_PATTERNS] }, (details, callback) => {
+      let host = '';
+      try { host = new URL(details.url).hostname; } catch { /* leave empty */ }
+      if (blockedURL(details.url) && !hostAllowed(host, allow)) {
+        if (logBlocked && host !== '' && !seenBlocked.has(host)) {
+          seenBlocked.add(host);
+          this.d.log.log(`blocklist: blocked host ${host} (${details.resourceType})`); // hostname only
+        }
+        callback({ cancel: true });
+      } else {
+        callback({});
+      }
+    });
+  }
+    ses.webRequest.onBeforeRequest({ urls: [...BLOCK_PATTERNS] }, (details, callback) => {
+      let host = '';
+      try { host = new URL(details.url).hostname; } catch { /* leave empty */ }
+      if (blockedURL(details.url) && !hostAllowed(host, allow)) {
+        if (logBlocked && host !== '' && !seenBlocked.has(host)) {
+          seenBlocked.add(host);
+          this.d.log.log(`blocklist: blocked host ${host} (${details.resourceType})`); // hostname only
+        }
+        callback({ cancel: true });
+      } else {
+        callback({});
+      }
+    });
+      
+}
+      
+      
     }
     patterns.push('*://google.com/recaptcha*');
     patterns.push('*://www.google.com/recaptcha*');
@@ -545,6 +641,13 @@ export class PaneManager {
         });
       }
     });
+    r.onPane('smb:pane:mirrorMiss', isPaneMirrorMiss, (msg, label) => {
+      const n = (this.mirrorMisses.get(label) ?? 0) + 1;
+      this.mirrorMisses.set(label, n);
+      if (n <= 20 || n % 25 === 0) { // rate-limited: first 20, then every 25th
+        this.d.log.log(`[mirror] ${label} could not replay ${msg.kind ?? 'click'} (miss #${n}) sel=${trunc(msg.sel ?? '', 80)}`);
+      }
+    });
     r.onPane('smb:pane:betslip', isPaneBetslip, (msg, label) => {
       for (const v of this.shellViews()) {
         v.webContents.send(EV_CHANNELS.paneStatus, {
@@ -582,9 +685,14 @@ export class PaneManager {
     // did-finish-load can take very long. The page is usable at dom-ready:
     // stop showing "loading" from there on.
     wc.on('dom-ready', () => {
-      if (p.state.load === 'loading') { p.state.load = 'ready'; this.emitPaneState(p); }
+      this.d.log.log(`[perf] ${p.label} dom-ready +${p.loadStartedAt ? Date.now() - p.loadStartedAt : -1}ms ${trunc(safeUrl(wc.getURL()), 60)}`);
+      if (p.state.load === 'loading' || p.state.load === 'creating') {
+        p.state.load = 'ready';
+        this.emitPaneState(p);
+      }
     });
     wc.on('did-finish-load', () => {
+      this.d.log.log(`[perf] ${p.label} did-finish-load +${p.loadStartedAt ? Date.now() - p.loadStartedAt : -1}ms ${trunc(safeUrl(wc.getURL()), 60)}`);
       p.url = wc.getURL();
       p.state.load = 'ready';
       // UI-1: script stays active only if a hello arrived for THIS document
@@ -607,11 +715,13 @@ export class PaneManager {
       if (p.group === 'betano') this.d.onBetanoLoaded?.(p.label);
     });
     wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
-      // Subframe failures (blocked ads etc.) are routine: never mark the pane.
-      if (!isMainFrame) return;
-      // offline-class codes -> 'offline'; others -> 'failed' with code (8.1).
-      const offline = code === -3 || code === -106;
-      p.state.load = offline ? 'offline' : 'failed';
+      if (!isMainFrame) return; // subframe failures (blocked ads etc.) are routine
+      const cls = classifyLoadFailure(code); // 8.1
+      if (cls === 'ignore') {
+        this.d.log.log(`panel ${p.label}: load aborted (code ${code}) ${trunc(safeUrl(url), 60)}`);
+        return; // a superseding navigation sets the real state
+      }
+      p.state.load = cls; // 'offline' | 'failed'
       p.state.error = `code ${code} ${desc ?? ''}`.trim();
       this.emitPaneState(p);
       this.d.log.log(`panel ${p.label}: load failed (${p.state.error}) ${trunc(safeUrl(url), 60)}`);
