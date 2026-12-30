@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>drawer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <b id="dtitle" tabindex="-1">Settings</b>
+  <button id="dclose" title="close drawer (Esc)">✕ Close</button>
+</header>
+<div class="tabs" role="tablist">
+  <button data-tab="set" class="on" role="tab" aria-selected="true">Settings</button>
+  <button data-tab="bets" role="tab" aria-selected="false">Bets</button>
+  <button data-tab="logs" role="tab" aria-selected="false">Logs</button>
+</div>
+
+<div class="body" id="dset" role="tabpanel">
+  <div class="sec"><h4>Panes</h4>
+    <label class="switch">Max panes
+      <input type="number" class="num" id="maxp" min="1" max="16" aria-label="Maximum panes"></label>
+  </div>
+  <div class="sec"><h4>Multiview</h4>
+    <label class="switch">Mirror clicks <input type="checkbox" id="mir"></label>
+    <label class="switch">Mirror stake <input type="checkbox" id="mstake"></label>
+    <label class="switch">Sync scroll <input type="checkbox" id="ssync"></label>
+    <label class="switch">Cashable bets dashboard <input type="checkbox" id="cab"></label>
+    <label class="switch">Desktop notifications <input type="checkbox" id="notif"></label>
+  </div>
+  <div class="sec"><h4>Selectors (advanced)</h4>
+    <label class="switch">Stake selector <input type="text" class="num" id="stakeSel" style="width:150px" placeholder="default"></label>
+    <label class="switch">Confirm selector <input type="text" class="num" id="confirmSel" style="width:150px" placeholder="default"></label>
+    <label class="switch">Odds selector <input type="text" class="num" id="oddsSel" style="width:150px" placeholder="default"></label>
+    <label class="switch">Betslip selector <input type="text" class="num" id="slipSel" style="width:150px" placeholder="default"></label>
+    <label class="switch">Betano score selector <input type="text" class="num" id="betanoScoreSel" style="width:150px" placeholder="auto"></label>
+    <label class="switch">Place-button selector <input type="text" class="num" id="placeSel" style="width:150px" placeholder="auto"></label>
+    <label class="switch">Betano URL <input type="text" class="num" id="betanoURL" style="width:150px" placeholder="https://www.betano.com/"></label>
+  </div>
+  <div class="sec"><h4>Core</h4>
+    <div class="kv"><span>App version</span><code id="k-ver"></code></div>
+    <div class="kv"><span>Electron / Chromium / Node</span><code id="k-stack"></code></div>
+    <div class="kv"><span>Mode</span><code id="k-mode"></code></div>
+    <div class="kv"><span>Data path</span><code id="k-data"></code></div>
+    <div class="kv"><span>Log path</span><code id="k-log"></code></div>
+  </div>
+  <div class="sec"><h4>Keyboard shortcuts</h4>
+    <ul class="kbd-list">
+      <li><span>Reload all</span><kbd>Ctrl+R</kbd></li>
+      <li><span>Fresh webview</span><kbd>Ctrl+Shift+R</kbd></li>
+      <li><span>Focus URL</span><kbd>Ctrl+L</kbd></li>
+      <li><span>Select target pane</span><kbd>Ctrl+1..5</kbd></li>
+      <li><span>Fill login</span><kbd>F8</kbd></li>
+      <li><span>Disarm all</span><kbd>Ctrl+Shift+D</kbd></li>
+      <li><span>Logs</span><kbd>Ctrl+Shift+L</kbd></li>
+      <li><span>Settings</span><kbd>Ctrl+,</kbd></li>
+      <li><span>Close drawer</span><kbd>Esc</kbd></li>
+    </ul>
+  </div>
+  <div class="btnrow">
+    <button class="btn ghost" id="resetDefaults">Reset to defaults</button>
+  </div>
+</div>
+
+<div class="body" id="dbets" hidden role="tabpanel">
+  <div class="sec"><h4>Auto cash-out (per pane)</h4>
+    <label class="switch">Pane <select class="num" id="acpane" style="width:70px" aria-label="Auto cash-out pane"></select></label>
+    <label class="switch">Enabled <input type="checkbox" id="acen"></label>
+    <label class="switch">Cash-out floor ₦ <input type="number" class="num" id="actgt" min="0" step="50"></label>
+    <label class="switch">Check every <input type="number" class="num" id="acint" min="2" step="1" max="3600"> s</label>
+    <div class="kv"><span>Trigger</span><span>
+      <input type="number" class="num" id="acat2" min="0" step="0.01" style="width:64px" aria-label="Auto cash-out trigger value">
+      <select class="num" id="acmode2" style="width:100px" aria-label="Auto cash-out metric">
+        <option value="%">% profit</option><option value="ratio">Ratio</option><option value="abs">₦ cash-out</option>
+      </select></span></div>
+    <div class="btnrow"><button class="btn" id="acsave" style="width:100%">Apply</button></div>
+  </div>
+  <div class="sec"><h4>Open bets <span id="betsfor" class="muted"></span></h4>
+    <div id="betlist" role="status"></div>
+  </div>
+</div>
+
+<div class="body" id="dlogs" hidden role="tabpanel">
+  <div class="btnrow">
+    <button class="btn ghost" id="copylogs">Copy</button>
+    <button class="btn ghost" id="openfolder">Open log folder</button>
+  </div>
+  <pre id="logpre" tabindex="0"></pre>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

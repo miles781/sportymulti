@@ -1,0 +1,10 @@
+{
+  "version": "35.6.0",
+  "fuses": [
+    { "name": "RunAsNode", "state": "disable" },
+    { "name": "EnableNodeOptionsEnvironmentVariable", "state": "disable" },
+    { "name": "EnableNodeCliInspectArguments", "state": "disable" },
+    { "name": "OnlyLoadAppFromAsar", "state": "enable" },
+    { "name": "EnableEmbeddedAsarIntegrityValidation", "state": "enable" }
+  ]
+}

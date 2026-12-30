@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Sporty Multiview</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="bar">
+  <span class="brand" id="brand">Sporty Multiview</span>
+  <label class="step" for="pn">Panels
+    <select id="pn" aria-label="Number of SportyBet panes"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+  </label>
+  <input id="url" type="text" value="https://www.sportybet.com/" spellcheck="false" aria-label="URL to apply">
+  <button class="btn green" id="apply" title="navigate every SportyBet pane to the URL">Apply URL</button>
+  <button class="btn green" id="reloadall" title="reload every pane (Ctrl+R)">Reload all</button>
+  <button class="btn orange" id="fresh" title="Fresh webview: reload every pane ignoring cache (Ctrl+Shift+R)">Fresh</button>
+  <button class="btn red" id="cashall" title="cash out every cashable bet on all panes">Cash Out All</button>
+  <span class="spacer"></span>
+  <span class="pill" id="core">core …</span>
+  <button class="btn ghost" id="logsbtn" title="open the Logs drawer (Ctrl+Shift+L)">Logs</button>
+  <button class="btn ghost" id="setbtn" title="open the Settings drawer (Ctrl+,)">Settings</button>
+  <button class="btn ghost" id="acctToggle" aria-expanded="false" title="show or hide the account rows (login, target, nav, close)">Accounts ▾</button>
+  <button class="btn ghost" id="autoToggle" aria-expanded="false" title="show or hide the Automation row">Automation ▾</button>
+</div>
+<div id="auto-row" hidden>
+  <label class="chk"><input type="checkbox" id="sync" checked>Sync scroll</label>
+  <span class="lbl" id="bslabel">Bet style</span>
+  <select class="pillsel" id="betstyle" aria-label="What gets mirrored across panes">
+    <option value="off">Off</option>
+    <option value="clicks" selected>Mirror clicks</option>
+    <option value="stake">Clicks + stake</option>
+  </select>
+  <label class="chk"><input type="checkbox" id="aaodds">Auto odds</label>
+  <label class="chk"><input type="checkbox" id="aconf">Auto confirm</label>
+  <span class="grp">
+    <label class="chk"><input type="checkbox" id="tpr">Cash-out floor ₦</label>
+    <input type="number" class="num" id="tprv" value="0" min="0" step="1" aria-label="Cash-out floor amount in naira">
+  </span>
+  <span class="grp">
+    <label class="chk"><input type="checkbox" id="acon">Auto cash-out at</label>
+    <input type="number" class="num" id="acat" value="20" min="0" step="0.01" aria-label="Auto cash-out trigger value">
+    <select class="pillsel" id="acmode" aria-label="Auto cash-out metric">
+      <option value="%">% profit</option>
+      <option value="ratio">Ratio</option>
+      <option value="abs">₦ cash-out</option>
+    </select>
+  </span>
+  <span class="grp">
+    <label class="chk"><input type="checkbox" id="rebet">Rebet</label>
+    <input type="number" class="num" id="rstake" value="10" min="1" step="1" aria-label="Rebet stake kept in the betslip">
+  </span>
+  <span class="grp">
+    <button class="btn betano" id="betanoBtn" title="open the Betano pane — goal-trigger source, first cell">Betano</button>
+    <label class="chk"><input type="checkbox" id="armgoal" title="arm: on a Betano goal, click the staged option in all panes">Goal trigger</label>
+    <span class="pill" id="goalstat" hidden>—</span>
+  </span>
+</div>
+<div id="rows" hidden></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

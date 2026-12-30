@@ -1,0 +1,22 @@
+# BLD-2/BLD-5/BLD-9: NSIS x64, per-user, no auto-updater (BLD-10).
+appId: com.sportymultiview.app
+productName: Sporty Multiview
+copyright: Owner-built; verify distribution rights first (TRD O-1/NG6).
+directories: { output: out }
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  requestedExecutionLevel: asInvoker
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+# SEC-10: bake fuses into the exe immediately after pack, BEFORE NSIS
+# compresses the installer. HOOK: an afterPack script receives
+# { appCartonDir, electronVersion, ... } and returns a promise.
+afterPack: ./scripts/builder-after-pack.mjs
+electronDownload: { cache: .electron-cache }

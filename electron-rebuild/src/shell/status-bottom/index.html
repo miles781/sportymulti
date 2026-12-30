@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>status</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="bar" role="status" aria-live="polite">
+  <span id="banner">
+    <span aria-hidden="true">⚠</span>
+    <span id="banner-text">automation armed</span>
+    <button id="disarm" class="disarm" title="stop all armed automation (Ctrl+Shift+D)">Disarm all</button>
+  </span>
+  <span id="cashline" aria-label="cash-out status"></span>
+  <button id="lat" title="mirror latency (click to fade)"></button>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
